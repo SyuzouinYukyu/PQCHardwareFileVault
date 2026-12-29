@@ -1,0 +1,59 @@
+using System;
+using System.Runtime.InteropServices;
+public static class IconCheck {
+    delegate bool Callback(IntPtr window,IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Callback fn,IntPtr data);
+    [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr window,out int pid);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowTextW(IntPtr hwnd,System.Text.StringBuilder buf,int len);
+    public static IntPtr Window(int target) {
+        IntPtr found=IntPtr.Zero;
+        EnumWindows(delegate(IntPtr h,IntPtr data){
+            int pid;GetWindowThreadProcessId(h,out pid);
+            if(pid==target){
+                var buf=new System.Text.StringBuilder(256);
+                GetWindowTextW(h,buf,256);
+                if(buf.ToString()=="PQC Hardware File Vault v1.0.1"){found=h;return false;}
+            }
+            return true;
+        },IntPtr.Zero);
+        return found;
+    }
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern IntPtr LoadLibraryExW(string file,IntPtr zero,int flags);
+    [DllImport("kernel32.dll")] static extern bool FreeLibrary(IntPtr mod);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindResourceW(IntPtr mod,IntPtr name,IntPtr type);
+    [DllImport("kernel32.dll")] static extern IntPtr LoadResource(IntPtr mod,IntPtr res);
+    [DllImport("kernel32.dll")] static extern IntPtr LockResource(IntPtr res);
+    [DllImport("shell32.dll",CharSet=CharSet.Unicode)] static extern IntPtr SHGetFileInfoW(string path,uint attr,IntPtr result,uint cb,uint flags);
+    [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr icon);
+    [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr w,int m,IntPtr a,IntPtr b);
+    public static string Sizes(string path) {
+        var mod=LoadLibraryExW(path,IntPtr.Zero,2);
+        try{
+            for(int i=1;i<=65535;i++){
+                var res=FindResourceW(mod,(IntPtr)i,(IntPtr)14);
+                if(res==IntPtr.Zero)continue;
+                var p=LockResource(LoadResource(mod,res));
+                int count=Marshal.ReadInt16(p,4);
+                string[] sizes=new string[count];
+                for(int j=0;j<count;j++){
+                    int pos=6+14*j;
+                    int n=Marshal.ReadByte(p,pos);
+                    if(Marshal.ReadInt16(p,pos+6)!=32)throw new Exception("bit depth");
+                    sizes[j]=(n==0?256:n).ToString();
+                }
+                return String.Join(",",sizes);
+            }
+            throw new Exception("No group");
+        }finally{FreeLibrary(mod);}
+    }
+    public static bool Shell(string path,uint flags){
+        var data=Marshal.AllocHGlobal(696);
+        try{
+            if(SHGetFileInfoW(path,0,data,696,256|flags)==IntPtr.Zero)return false;
+            var icon=Marshal.ReadIntPtr(data);
+            return icon!=IntPtr.Zero && DestroyIcon(icon);
+        }finally{Marshal.FreeHGlobal(data);}
+    }
+}
+
+
